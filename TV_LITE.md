@@ -91,6 +91,22 @@ devices hide that settings page; then grant it over adb:
 
     adb shell appops set --uid com.retroarch.tvlite MANAGE_EXTERNAL_STORAGE allow
 
+## Sound
+
+The default audio driver is AAudio, which is told when its output goes
+away (the TV or receiver renegotiating HDMI, headphones leaving) and is
+reopened. Both Android drivers also reopen an output that stops playing
+without saying so. A config saved by an earlier build keeps its driver:
+change it in Settings > Drivers > Audio.
+
+## Signing
+
+The workflow signs with the repository (or organization) secrets
+`ANDROID_KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS` and
+`KEY_PASSWORD`. Pushing a `v*` tag publishes a signed release. v1.0 was
+signed with a throwaway key, so uninstall it once before installing a
+signed build.
+
 ## Building
 
     sh pkg/android/phoenix/tvlite-bundle-assets.sh

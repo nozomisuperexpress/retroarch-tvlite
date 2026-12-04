@@ -179,6 +179,7 @@ enum audio_driver_enum
    AUDIO_ROAR,
    AUDIO_AL,
    AUDIO_SL,
+   AUDIO_AAUDIO,
    AUDIO_JACK,
    AUDIO_SDL,
    AUDIO_SDL2,
@@ -606,6 +607,9 @@ static const enum audio_driver_enum AUDIO_DEFAULT_DRIVER = AUDIO_DSOUND;
 static const enum audio_driver_enum AUDIO_DEFAULT_DRIVER = AUDIO_WAVEOUT;
 #elif defined(HAVE_AL)
 static const enum audio_driver_enum AUDIO_DEFAULT_DRIVER = AUDIO_AL;
+#elif defined(RARCH_TV_LITE) && defined(HAVE_AAUDIO)
+/* TV Lite: AAudio reports a lost output and gets reopened */
+static const enum audio_driver_enum AUDIO_DEFAULT_DRIVER = AUDIO_AAUDIO;
 #elif defined(HAVE_SL)
 static const enum audio_driver_enum AUDIO_DEFAULT_DRIVER = AUDIO_SL;
 #elif defined(HAVE_AUDIOWORKLET)
@@ -1374,6 +1378,8 @@ const char *config_get_default_audio(void)
          return "openal";
       case AUDIO_SL:
          return "opensl";
+      case AUDIO_AAUDIO:
+         return "aaudio";
       case AUDIO_SDL:
          return "sdl";
       case AUDIO_SDL2:

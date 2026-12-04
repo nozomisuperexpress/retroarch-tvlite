@@ -31,6 +31,7 @@
 #include <lists/string_list.h>
 #include <string/stdstring.h>
 #include <rthreads/retro_eventcount.h>
+#include <features/features_cpu.h>
 #ifdef HAVE_RAC3
 #include <formats/rac3.h>
 #include <formats/iec61937.h>
@@ -39,6 +40,7 @@
 #include "../audio_driver.h"
 #include "../audio_device_label.h"
 #include "../common/android_audio.h"
+#include "../common/android_audio_stall.h"
 #include "../../configuration.h"
 #include "../../verbosity.h"
 
@@ -258,6 +260,7 @@ typedef struct aaudio
    bool                use_float;
    bool                nonblock;
    bool                is_paused;
+   audio_stall_t       stall;
 } aaudio_t;
 
 static bool aaudio_is_dead(const aaudio_t *aa)
@@ -832,6 +835,29 @@ error:
    return NULL;
 }
 
+/* A stream can also stop calling back without ever reaching the error
+ * callback. A ring that stays full then is the only sign of it. */
+static void aaudio_watch_stall(aaudio_t *aa)
+{
+   bool full;
+   if (aa->is_paused || aaudio_is_dead(aa))
+      return;
+#ifdef HAVE_RAC3
+   /* Short of a whole burst is as full as this path gets */
+   if (aa->ac3)
+      full = aaudio_ring_room(aa) < IEC61937_AC3_BURST_BYTES;
+   else
+#endif
+      full = !aaudio_ring_room(aa);
+   if (audio_stall_check(&aa->stall, cpu_features_get_time_usec(), full,
+            retro_atomic_load_acquire_size(&aa->consumed_bytes)))
+   {
+      RARCH_WARN("[AAudio] The output stopped playing, reopening it.\n");
+      if (aaudio_shared.reinit_request)
+         retro_atomic_store_release_int(aaudio_shared.reinit_request, 1);
+   }
+}
+
 /* Waits until the ring has need bytes of room. False when it will not
  * get them: the stream was lost, or nothing drained within the bound. */
 static bool aaudio_wait_room(aaudio_t *aa, size_t need)
@@ -911,6 +937,7 @@ static ssize_t aaudio_write(void *data, const void *s, size_t len)
     * the core does not stall on a device that will never drain. */
    if (aaudio_is_dead(aa))
       return (ssize_t)len;
+   aaudio_watch_stall(aa);
 #ifdef HAVE_RAC3
    if (aa->ac3)
       return aaudio_write_ac3(aa, s, len);
@@ -991,6 +1018,8 @@ static size_t aaudio_wait_writable(void *data, size_t len)
    if (len > total / 2)
       len = total / 2;
 
+   aaudio_watch_stall(aa);
+
    while (laps-- > 0)
    {
       int key;
@@ -1034,6 +1063,7 @@ static bool aaudio_start(void *data, bool is_shutdown)
    if (     !aaudio_is_dead(aa)
          && aaudio_api.stream_request_start(aa->stream) != AAUDIO_OK)
       return false;
+   audio_stall_reset(&aa->stall);
    aa->is_paused = false;
    return true;
 }
@@ -1062,6 +1092,7 @@ static size_t aaudio_write_avail(void *data)
    aaudio_t *aa = (aaudio_t*)data;
    if (aaudio_is_dead(aa))
       return aaudio_buffer_size(aa);
+   aaudio_watch_stall(aa);
    return aaudio_avail(aa);
 }
 

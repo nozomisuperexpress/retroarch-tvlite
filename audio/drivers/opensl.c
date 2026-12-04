@@ -24,8 +24,10 @@
 #include <retro_atomic.h>
 #include <retro_math.h>
 #include <rthreads/retro_eventcount.h>
+#include <features/features_cpu.h>
 
 #include "../audio_driver.h"
+#include "../common/android_audio_stall.h"
 #include "../../verbosity.h"
 
 /* Upper bound on how long a blocking write will wait for the buffer
@@ -74,6 +76,7 @@ typedef struct sl
    unsigned channels;
    bool nonblock;
    bool is_paused;
+   audio_stall_t stall;
 } sl_t;
 
 /* What the callback reaches.  Android dispatches into a player after
@@ -160,6 +163,23 @@ static size_t sl_frames_consumed(void *data)
    if ((res = (x)) != SL_RESULT_SUCCESS) \
       goto error; \
 } while (0)
+
+/* OpenSL has no error callback: a player that has lost its output only
+ * stops calling back, and stays silent until it is created anew. */
+static void sl_watch_stall(sl_t *sl)
+{
+   if (sl->is_paused)
+      return;
+   if (audio_stall_check(&sl->stall, cpu_features_get_time_usec(),
+            retro_atomic_load_acquire_int(&sl_shared.buffered_blocks)
+            >= (int)sl->buf_count,
+            retro_atomic_load_acquire_size(&sl_shared.consumed)))
+   {
+      RARCH_WARN("[OpenSL] The output stopped playing, reopening it.\n");
+      retro_atomic_store_release_int(
+            &audio_state_get_ptr()->reinit_request, 1);
+   }
+}
 
 static void sl_free(void *data)
 {
@@ -460,6 +480,7 @@ static void sl_set_nonblock_state(void *data, bool state)
 static bool sl_start(void *data, bool is_shutdown)
 {
    sl_t      *sl = (sl_t*)data;
+   audio_stall_reset(&sl->stall);
    sl->is_paused = (SLPlayItf_SetPlayState(sl->player, SL_PLAYSTATE_PLAYING)
          == SL_RESULT_SUCCESS) ? false : true;
    return sl->is_paused ? false : true;
@@ -487,6 +508,8 @@ static ssize_t sl_write(void *data, const void *s, size_t len)
    size_t _len = 0;
    sl_t           *sl = (sl_t*)data;
    const uint8_t *buf = (const uint8_t*)s;
+
+   sl_watch_stall(sl);
 
    while (len)
    {
@@ -610,6 +633,8 @@ static size_t sl_wait_writable(void *data, size_t len)
    if (len > total / 2)
       len = total / 2;
 
+   sl_watch_stall(sl);
+
    for (;;)
    {
       int buffered = retro_atomic_load_acquire_int(&sl_shared.buffered_blocks);
@@ -650,6 +675,7 @@ static size_t sl_write_avail(void *data)
 {
    sl_t *sl     = (sl_t*)data;
    int buffered = retro_atomic_load_acquire_int(&sl_shared.buffered_blocks);
+   sl_watch_stall(sl);
    return ((sl->buf_count - buffered - 1) * sl->buf_size + (sl->buf_size - (int)sl->buffer_ptr));
 }
 
